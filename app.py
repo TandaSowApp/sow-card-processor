@@ -198,8 +198,8 @@ def draw_back_page_template(page, top_zone, top_info, bottom_zone, bottom_info):
     if not highlight_color and is_high_parity_6:
       id_color = (1, 0, 0)
 
-    id_point = fitz.Point(zone.x0 + 58, zone.y0 + 44)
-    parity_point = fitz.Point(zone.x0 + 178, zone.y0 + 44)
+    id_point = fitz.Point(zone.x0 + 58, zone.y0 + 40)
+    parity_point = fitz.Point(zone.x0 + 178, zone.y0 + 40)
 
     # Stamp Sow ID
     if sow_id:
@@ -221,7 +221,7 @@ def draw_back_page_template(page, top_zone, top_info, bottom_zone, bottom_info):
 
     # Draw thick red box adjusted to x=49 on left and brought in on right for Parity 8+
     if is_high_parity_8:
-      box_rect = fitz.Rect(zone.x0 + 49, zone.y0 + 20, zone.x0 + 205, zone.y0 + 50)
+      box_rect = fitz.Rect(zone.x49 + 45, zone.y0 + 26, zone.x0 + 205, zone.y0 + 46)
       page.draw_rect(box_rect, color=(1, 0, 0), width=4.5)
 
     # If flagged, add giant asterisk and flag text
