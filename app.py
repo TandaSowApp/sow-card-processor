@@ -759,4 +759,245 @@ def evaluate_sow_card(page, zone, full_text):
             flag_tokens.append((x_center, ow[4].strip().lower()))
 
   parity_headers.sort(key=lambda x: x[1])
-  stillborn_
+  stillborn_records.sort(key=lambda x: x[0])
+
+  # Fallback if header scanning missed single-parity (Parity 0) layout positions
+  if not parity_headers:
+    max_parity = 0
+    for w in words:
+      if w[4].strip() == "0" and w[1] < zone.y0 + 100:
+        parity_headers.append((0, (w[0] + w[2]) / 2))
+        break
+    if not parity_headers:
+      parity_headers.append((0, 315))
+
+  valid_stillborns = []
+  for sx, val, ow in stillborn_records:
+    if sx >= average_x - 10:
+      continue
+    valid_stillborns.append((sx, val, ow))
+
+  stillborn_rects = []
+  has_unresolved_high_stillborns = False
+  has_latest_high_stillborn = False
+
+  for idx, (sx, val, ow) in enumerate(valid_stillborns):
+    p_num = max_parity
+    if idx < len(parity_headers):
+      p_num = parity_headers[idx][0]
+
+    is_high = False
+    if val >= 3.0:
+      is_high = True
+    elif sx > 450 and val >= 2.0:
+      is_high = True
+
+    if is_high:
+      r = fitz.Rect(ow[0] - 2, ow[1] - 2, ow[2] + 2, ow[3] + 2)
+      stillborn_rects.append(r)
+      is_latest = (idx == len(valid_stillborns) - 1) or (p_num == max_parity)
+      if is_latest:
+        has_latest_high_stillborn = True
+
+      subsequent_vals = [s[1] for s in valid_stillborns if s[0] > sx]
+      if not subsequent_vals or any(v >= 2.0 for v in subsequent_vals):
+        has_unresolved_high_stillborns = True
+
+  latest_parity_flags = ""
+  latest_service_flags = ""
+  breed_rects = []
+
+  # Track parity history flags and induction outcomes across columns
+  historical_induced_clean_count = 0
+
+  if parity_headers:
+    idx = -1
+    for h_idx, h in enumerate(parity_headers):
+      if h[0] == max_parity:
+        idx = h_idx
+        break
+
+    if idx != -1:
+      target_header_x = parity_headers[idx][1]
+      left_bound = (
+          (parity_headers[idx - 1][1] + target_header_x) / 2
+          if idx > 0
+          else target_header_x - 60
+      )
+      right_bound = (
+          (target_header_x + parity_headers[idx + 1][1]) / 2
+          if idx < len(parity_headers) - 1
+          else target_header_x + 80
+      )
+
+      for fx, ftext in flag_tokens:
+        if left_bound <= fx < right_bound:
+          latest_parity_flags += f" {ftext}"
+
+      for fx, ow in service_flag_tokens:
+        if left_bound <= fx < right_bound:
+          val_str = ow[4].strip().lower()
+          latest_service_flags += f" {val_str}"
+          service_flags_list.append(val_str)
+          if "kanto" in val_str or "meishan" in val_str:
+            r = fitz.Rect(ow[0] - 2, ow[1] - 2, ow[2] + 2, ow[3] + 2)
+            breed_rects.append((r, "kanto"))
+          elif "landrace" in val_str:
+            r = fitz.Rect(ow[0] - 2, ow[1] - 2, ow[2] + 2, ow[3] + 2)
+            breed_rects.append((r, "landrace"))
+
+    # Scan past parities specifically for 2+ consecutive 'i' (induce) flags
+    consecutive_i_count = 0
+    for h_idx in range(len(parity_headers) - 1, -1, -1):
+      h_x = parity_headers[h_idx][1]
+      p_lbound = (
+          (parity_headers[h_idx - 1][1] + h_x) / 2
+          if h_idx > 0
+          else h_x - 60
+      )
+      p_rbound = (
+          (h_x + parity_headers[h_idx + 1][1]) / 2
+          if h_idx < len(parity_headers) - 1
+          else h_x + 80
+      )
+
+      has_i_flag = False
+      for fx, ftext in flag_tokens:
+        if p_lbound <= fx < p_rbound and "i" in ftext.split():
+          has_i_flag = True
+          break
+
+      if has_i_flag:
+        consecutive_i_count += 1
+      else:
+        break
+
+    historical_induced_clean_count = consecutive_i_count
+
+  has_recent_combined_flag = (
+      "i" in latest_parity_flags and "dx" in latest_parity_flags
+  )
+  has_early_service_flag = "early" in latest_service_flags
+
+  latest_stillborn_val = valid_stillborns[-1][1] if valid_stillborns else 0.0
+  parity_5_stillborn_trigger = max_parity >= 5 and latest_stillborn_val >= 2.0
+
+  should_induce = (
+      max_parity >= 4
+      and (
+          has_recent_combined_flag
+          or has_unresolved_high_stillborns
+          or has_latest_high_stillborn
+      )
+  ) or parity_5_stillborn_trigger
+
+  should_dx = (
+      max_parity >= 3
+      and (
+          has_recent_combined_flag
+          or has_unresolved_high_stillborns
+          or has_latest_high_stillborn
+      )
+  ) or parity_5_stillborn_trigger
+
+  induce_date_str = "Sep. 29"
+  try:
+    due_date = None
+    day115 = None
+
+    if "dueday:" in full_text:
+      parts = full_text.split("dueday:")
+      date_part = parts[1].strip().split()[0].replace(";", "")
+      due_date = datetime.strptime(date_part, "%m/%d/%y")
+
+    if "115day:" in full_text:
+      parts = full_text.split("115day:")
+      date_part = parts[1].strip().split()[0].replace(";", "")
+      day115 = datetime.strptime(date_part, "%m/%d/%y")
+
+    if due_date and day115:
+      diff_days = (due_date - day115).days
+
+      is_inertia_locked = (
+          historical_induced_clean_count >= 2
+          and not has_unresolved_high_stillborns
+      )
+
+      if is_inertia_locked:
+        target_date = day115 - timedelta(hours=24)
+      else:
+        if diff_days == -2:
+          target_date = day115 - timedelta(hours=72)  # Target Day 113 farrow
+        elif diff_days in [-1, 0, 1]:
+          target_date = day115 - timedelta(hours=48)  # Target Day 114 farrow
+        elif diff_days in [2, 3]:
+          target_date = day115 - timedelta(hours=24)  # Target Day 115 farrow
+        else:  # 4, 5, 6
+          target_date = day115
+
+      if has_early_service_flag:
+        target_date -= timedelta(days=1)
+
+      absolute_floor = day115 - timedelta(hours=72)
+      if target_date < absolute_floor:
+        target_date = absolute_floor
+
+      month_str = target_date.strftime("%b")
+      day_str = target_date.strftime("%d").lstrip("0")
+      induce_date_str = f"{month_str}. {day_str}"
+  except Exception:
+    pass
+
+  return (
+      should_dx,
+      should_induce,
+      stillborn_rects,
+      breed_rects,
+      max_parity,
+      induce_date_str,
+      sow_id,
+      service_flags_list,
+  )
+
+
+# ==========================================
+# 2. STREAMLIT USER INTERFACE
+# ==========================================
+st.set_page_config(
+    page_title="Sow Card Batch Processor", page_icon="📋", layout="centered"
+)
+
+st.title("📋 Sow Card Batch Processor")
+st.markdown(
+    "Upload your raw sow history record PDF. The app will evaluate parities,"
+    " flag health metrics, and output a ready-to-print file."
+)
+
+uploaded_file = st.file_uploader(
+    "Choose a sow card PDF file", type=["pdf"], key="sow_upload"
+)
+
+if uploaded_file is not None:
+  st.success("File uploaded successfully!")
+
+  file_details = {
+      "FileName": uploaded_file.name,
+      "FileSize": f"{uploaded_file.size / 1024:.2f} KB",
+  }
+  st.json(file_details)
+
+  if st.button("Process Cards"):
+    with st.spinner("Processing sow cards and interleaving back pages..."):
+      pdf_bytes = uploaded_file.read()
+      processed_bytes, count = process_sow_cards_bytes(pdf_bytes)
+
+      st.success(
+          f"Processing complete! Flagged {count} qualifying card sections."
+      )
+
+      st.download_button(
+          label="📥 Download Processed PDF",
+          data=processed_bytes,
+          file_name=f"duplex_{uploaded_file.name}",
+          mime="application/pdf",
+      )
