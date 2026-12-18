@@ -202,11 +202,15 @@ def process_sow_cards_bytes(pdf_bytes):
 
 
 def _hline(page, x0, x1, y, width=0.9):
-  page.draw_line(fitz.Point(x0, y), fitz.Point(x1, y), color=(0, 0, 0), width=width)
+  page.draw_line(
+      fitz.Point(x0, y), fitz.Point(x1, y), color=(0, 0, 0), width=width
+  )
 
 
 def _vline(page, x, y0, y1, width=0.9):
-  page.draw_line(fitz.Point(x, y0), fitz.Point(x, y1), color=(0, 0, 0), width=width)
+  page.draw_line(
+      fitz.Point(x, y0), fitz.Point(x, y1), color=(0, 0, 0), width=width
+  )
 
 
 def _grid_rows(
@@ -266,7 +270,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(card.x0 + 4, card.y0 + 11),
       "SOW ID:",
       fontsize=8.5,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   page.insert_text(
       fitz.Point(id_split + 4, card.y0 + 11),
@@ -296,7 +300,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(card.x0 + 1, farr_lbl_y),
       "Farrowing",
       fontsize=8.0,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   farr_top = farr_lbl_y + 3
   farr_h = card.height * 0.345
@@ -339,7 +343,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(card.x0 + 1, death_lbl_y),
       "Piglet Death Reasons",
       fontsize=8.0,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   death_top = death_lbl_y + 3
   death_rect = fitz.Rect(
@@ -365,7 +369,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(list_x, death_top + 7),
       "Death Reasons",
       fontsize=6.2,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   step = (card.y1 - (death_top + 13)) / len(DEATH_REASONS)
   for i, txt in enumerate(DEATH_REASONS):
@@ -390,7 +394,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(rem_rect.x0 + 2, card.y0 + 8),
       "REMOVAL",
       fontsize=5.8,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   page.insert_text(
       fitz.Point(rem_rect.x0 + 2, card.y0 + 16), "Date", fontsize=6.2
@@ -417,7 +421,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(notes_rect.x0 + 5, notes_rect.y0 + 12),
       "Notes/Comments:",
       fontsize=8.2,
-      fontname="helv-bold",
+      fontname="hebo",
   )
 
   # --- RIGHT SIDE: FOSTERING / NURSING / WEANING ---
@@ -430,7 +434,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(right_x0, mid_lbl_y),
       "Fostering",
       fontsize=7.6,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   fost_rect = fitz.Rect(right_x0, mid_top, right_x0 + fost_w, mid_top + mid_h)
   f_xs = _grid_rows(
@@ -459,7 +463,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(nurs_x0, mid_lbl_y),
       "Nursing On/Off",
       fontsize=7.6,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   nurs_h = mid_h * 0.62
   nurs_rect = fitz.Rect(nurs_x0, mid_top, nurs_x0 + nurs_w, mid_top + nurs_h)
@@ -492,7 +496,7 @@ def _draw_single_card_back(page, zone, info):
         fitz.Point(fr_rect.x0 + 5, fr_rect.y0 + 8 + i * 6.8),
         line,
         fontsize=5.8,
-        fontname="helv-bold" if i == 0 else "helv",
+        fontname="hebo" if i == 0 else "helv",
     )
 
   wean_x0 = nurs_rect.x1 + gap * 1.4
@@ -500,7 +504,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(wean_x0, mid_lbl_y),
       "Weaning/Part Wean",
       fontsize=7.6,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   wean_h = mid_h * 0.56
   wean_rect = fitz.Rect(wean_x0, mid_top, card.x1, mid_top + wean_h)
@@ -525,7 +529,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(right_x0, low_lbl_y),
       "Treatments",
       fontsize=7.6,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   treat_rect = fitz.Rect(right_x0, low_top, fost_rect.x1, card.y1)
   t_xs = _grid_rows(
@@ -550,7 +554,7 @@ def _draw_single_card_back(page, zone, info):
       fitz.Point(wean_x0, mate_lbl_y),
       "Mating",
       fontsize=7.6,
-      fontname="helv-bold",
+      fontname="hebo",
   )
   mate_rect = fitz.Rect(wean_x0, mate_top, card.x1, card.y1 - 11)
   m_xs = _grid_rows(
