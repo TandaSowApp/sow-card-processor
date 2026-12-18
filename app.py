@@ -1,38 +1,13 @@
 from datetime import datetime, timedelta
+import os
 import fitz  # PyMuPDF
 import streamlit as st
 
-DEATH_REASONS = [
-    "1. Low Viability",
-    "2. Laid On",
-    "3. Starvation",
-    "4. Scours",
-    "5. Savaged",
-    "6. Spraddle Leg",
-    "7. Shaker",
-    "8. Deformed",
-    "9. Injured",
-    "10. Joint Infection",
-    "11. TGE",
-    "12. Pseudorabies",
-    "13. Ruptures",
-    "14. Greasy Pig",
-    "15. Pneumonia",
-    "16. Meningitis",
-    "17. Other",
-    "18. Unknown",
-]
-
-FOSTERING_REASONS = [
-    "Fostering Reasons:",
-    "1. Litter Size",
-    "2. Pig Weight",
-    "3. Poor Sow",
-]
+TEMPLATE_PDF_PATH = os.path.join(os.path.dirname(__file__), "Card Template.pdf")
 
 
 # ==========================================
-# 1. PROCESSING LOGIC WITH DUPLEX GENERATION
+# 1. YOUR PROCESSING LOGIC WITH DUPLEX GENERATION
 # ==========================================
 def process_sow_cards_bytes(pdf_bytes):
   input_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
@@ -201,403 +176,13 @@ def process_sow_cards_bytes(pdf_bytes):
   return output_pdf_bytes, updated_count
 
 
-def _hline(page, x0, x1, y, width=0.9):
-  page.draw_line(
-      fitz.Point(x0, y), fitz.Point(x1, y), color=(0, 0, 0), width=width
-  )
-
-
-def _vline(page, x, y0, y1, width=0.9):
-  page.draw_line(
-      fitz.Point(x, y0), fitz.Point(x, y1), color=(0, 0, 0), width=width
-  )
-
-
-def _grid_rows(
-    page, rect, n_rows, col_fracs, header_h=None, outer_w=1.3, inner_w=0.8
-):
-  page.draw_rect(rect, color=(0, 0, 0), width=outer_w)
-  xs = [rect.x0]
-  cur = rect.x0
-  for f in col_fracs[:-1]:
-    cur += rect.width * f
-    xs.append(cur)
-    _vline(page, cur, rect.y0, rect.y1, width=inner_w)
-  xs.append(rect.x1)
-
-  if header_h is not None:
-    y_hdr = rect.y0 + header_h
-    _hline(page, rect.x0, rect.x1, y_hdr, width=1.1)
-    body_rows = max(n_rows - 1, 1)
-    step = (rect.y1 - y_hdr) / body_rows
-    for i in range(1, body_rows):
-      _hline(page, rect.x0, rect.x1, y_hdr + i * step, width=inner_w)
-  else:
-    step = rect.height / n_rows
-    for i in range(1, n_rows):
-      _hline(page, rect.x0, rect.x1, rect.y0 + i * step, width=inner_w)
-  return xs
-
-
-def _draw_single_card_back(page, zone, info):
-  m_x = zone.width * 0.015
-  m_y = zone.height * 0.025
-  card = fitz.Rect(zone.x0 + m_x, zone.y0 + m_y, zone.x1 - m_x, zone.y1 - m_y)
-
-  left_w = card.width * 0.355
-  gap = card.width * 0.012
-  right_x0 = card.x0 + left_w + gap
-  right_w = card.x1 - right_x0
-
-  # --- TOP HEADER (SOW ID / Parity / Barn / Room / Pen) ---
-  hdr_h = card.height * 0.145
-  half_hdr = hdr_h * 0.5
-  left_hdr = fitz.Rect(card.x0, card.y0, card.x0 + left_w, card.y0 + hdr_h)
-  page.draw_rect(left_hdr, color=(0, 0, 0), width=1.4)
-  _hline(page, left_hdr.x0, left_hdr.x1, card.y0 + half_hdr, width=1.3)
-
-  id_split = left_hdr.x0 + left_w * 0.54
-  par_lbl_split = left_hdr.x0 + left_w * 0.77
-  _vline(page, id_split, card.y0, card.y0 + half_hdr, width=1.1)
-  _vline(page, par_lbl_split, card.y0, card.y0 + half_hdr, width=1.1)
-
-  barn_split = left_hdr.x0 + left_w * 0.38
-  room_split = left_hdr.x0 + left_w * 0.72
-  _vline(page, barn_split, card.y0 + half_hdr, left_hdr.y1, width=1.0)
-  _vline(page, room_split, card.y0 + half_hdr, left_hdr.y1, width=1.0)
-
-  page.insert_text(
-      fitz.Point(card.x0 + 4, card.y0 + 11),
-      "SOW ID:",
-      fontsize=8.5,
-      fontname="hebo",
-  )
-  page.insert_text(
-      fitz.Point(id_split + 4, card.y0 + 11),
-      "Parity",
-      fontsize=8.5,
-      fontname="helv",
-  )
-  page.insert_text(
-      fitz.Point(card.x0 + 4, card.y0 + half_hdr + 11), "Barn:", fontsize=8.0
-  )
-  page.insert_text(
-      fitz.Point(barn_split + 4, card.y0 + half_hdr + 11),
-      "Room:",
-      fontsize=8.0,
-  )
-  page.insert_text(
-      fitz.Point(room_split + 4, card.y0 + half_hdr + 11), "Pen:", fontsize=8.0
-  )
-
-  parity_val_box = fitz.Rect(
-      par_lbl_split, card.y0, left_hdr.x1, card.y0 + half_hdr
-  )
-
-  # --- FARROWING BLOCK ---
-  farr_lbl_y = left_hdr.y1 + 9
-  page.insert_text(
-      fitz.Point(card.x0 + 1, farr_lbl_y),
-      "Farrowing",
-      fontsize=8.0,
-      fontname="hebo",
-  )
-  farr_top = farr_lbl_y + 3
-  farr_h = card.height * 0.345
-  farr_rect = fitz.Rect(card.x0, farr_top, card.x0 + left_w, farr_top + farr_h)
-
-  metrics = [
-      "Born Alive",
-      "Stillborn",
-      "Mummified",
-      "Birth Weight",
-      "Litter ID",
-      "Induced",
-      "Assisted",
-  ]
-  date_w = left_w * 0.165
-  m_w = (left_w - date_w) / len(metrics)
-  col_fracs = [date_w / left_w] + [m_w / left_w] * len(metrics)
-  hdr_box_h = farr_h * 0.62
-  xs = _grid_rows(
-      page,
-      farr_rect,
-      3,
-      col_fracs,
-      header_h=hdr_box_h,
-      outer_w=1.4,
-      inner_w=0.9,
-  )
-
-  page.insert_text(
-      fitz.Point(card.x0 + 3, farr_top + hdr_box_h - 4), "Date", fontsize=7.5
-  )
-  for i, lbl in enumerate(metrics):
-    x_pos = xs[i + 1] + m_w * 0.68
-    y_pos = farr_top + hdr_box_h - 4
-    page.insert_text(fitz.Point(x_pos, y_pos), lbl, fontsize=6.6, rotate=270)
-
-  # --- PIGLET DEATH REASONS ---
-  death_lbl_y = farr_rect.y1 + 10
-  page.insert_text(
-      fitz.Point(card.x0 + 1, death_lbl_y),
-      "Piglet Death Reasons",
-      fontsize=8.0,
-      fontname="hebo",
-  )
-  death_top = death_lbl_y + 3
-  death_rect = fitz.Rect(
-      card.x0, death_top, card.x0 + left_w * 0.72, card.y1
-  )
-  d_xs = _grid_rows(
-      page,
-      death_rect,
-      11,
-      [0.30, 0.36, 0.34],
-      header_h=death_rect.height / 11.0,
-      outer_w=1.4,
-      inner_w=0.75,
-  )
-  d_rh = death_rect.height / 11.0
-  for lbl, x0 in zip(["Date", "Piglet(s)", "Reason"], d_xs[:-1]):
-    page.insert_text(
-        fitz.Point(x0 + 3, death_top + d_rh * 0.72), lbl, fontsize=6.8
-    )
-
-  list_x = death_rect.x1 + 5
-  page.insert_text(
-      fitz.Point(list_x, death_top + 7),
-      "Death Reasons",
-      fontsize=6.2,
-      fontname="hebo",
-  )
-  step = (card.y1 - (death_top + 13)) / len(DEATH_REASONS)
-  for i, txt in enumerate(DEATH_REASONS):
-    page.insert_text(
-        fitz.Point(list_x, death_top + 14 + i * step), txt, fontsize=5.3
-    )
-
-  # --- RIGHT SIDE: REMOVAL + NOTES ---
-  rem_w = right_w * 0.125
-  rem_rect = fitz.Rect(right_x0, card.y0, right_x0 + rem_w, farr_rect.y1)
-  page.draw_rect(rem_rect, color=(0, 0, 0), width=1.4)
-  _hline(page, rem_rect.x0, rem_rect.x1, card.y0 + half_hdr, width=1.2)
-  _hline(
-      page,
-      rem_rect.x0,
-      rem_rect.x1,
-      left_hdr.y1 + rem_rect.height * 0.34,
-      width=1.1,
-  )
-
-  page.insert_text(
-      fitz.Point(rem_rect.x0 + 2, card.y0 + 8),
-      "REMOVAL",
-      fontsize=5.8,
-      fontname="hebo",
-  )
-  page.insert_text(
-      fitz.Point(rem_rect.x0 + 2, card.y0 + 16), "Date", fontsize=6.2
-  )
-  page.insert_text(
-      fitz.Point(rem_rect.x0 + 2, card.y0 + half_hdr + 10),
-      "Reason(s):",
-      fontsize=5.8,
-  )
-  page.insert_text(
-      fitz.Point(rem_rect.x0 + 2, card.y0 + half_hdr + 17),
-      "Primary",
-      fontsize=5.8,
-  )
-  page.insert_text(
-      fitz.Point(rem_rect.x0 + 2, left_hdr.y1 + rem_rect.height * 0.34 + 10),
-      "Secondary",
-      fontsize=5.8,
-  )
-
-  notes_rect = fitz.Rect(rem_rect.x1 + gap, card.y0, card.x1, farr_rect.y1)
-  page.draw_rect(notes_rect, color=(0, 0, 0), width=1.4)
-  page.insert_text(
-      fitz.Point(notes_rect.x0 + 5, notes_rect.y0 + 12),
-      "Notes/Comments:",
-      fontsize=8.2,
-      fontname="hebo",
-  )
-
-  # --- RIGHT SIDE: FOSTERING / NURSING / WEANING ---
-  mid_lbl_y = farr_rect.y1 + 10
-  mid_top = mid_lbl_y + 3
-  mid_h = card.height * 0.235
-
-  fost_w = right_w * 0.31
-  page.insert_text(
-      fitz.Point(right_x0, mid_lbl_y),
-      "Fostering",
-      fontsize=7.6,
-      fontname="hebo",
-  )
-  fost_rect = fitz.Rect(right_x0, mid_top, right_x0 + fost_w, mid_top + mid_h)
-  f_xs = _grid_rows(
-      page,
-      fost_rect,
-      6,
-      [0.46, 0.54],
-      header_h=mid_h / 6.0,
-      outer_w=1.3,
-      inner_w=0.75,
-  )
-  page.insert_text(
-      fitz.Point(f_xs[0] + 3, mid_top + mid_h / 6.0 * 0.72),
-      "Date",
-      fontsize=6.5,
-  )
-  page.insert_text(
-      fitz.Point(f_xs[1] + 3, mid_top + mid_h / 6.0 * 0.72),
-      "Piglets(+/-)",
-      fontsize=6.5,
-  )
-
-  nurs_x0 = fost_rect.x1 + gap * 1.4
-  nurs_w = right_w * 0.265
-  page.insert_text(
-      fitz.Point(nurs_x0, mid_lbl_y),
-      "Nursing On/Off",
-      fontsize=7.6,
-      fontname="hebo",
-  )
-  nurs_h = mid_h * 0.62
-  nurs_rect = fitz.Rect(nurs_x0, mid_top, nurs_x0 + nurs_w, mid_top + nurs_h)
-  n_xs = _grid_rows(
-      page,
-      nurs_rect,
-      4,
-      [0.46, 0.54],
-      header_h=nurs_h / 4.0,
-      outer_w=1.3,
-      inner_w=0.75,
-  )
-  page.insert_text(
-      fitz.Point(n_xs[0] + 3, mid_top + nurs_h / 4.0 * 0.72),
-      "Date",
-      fontsize=6.2,
-  )
-  page.insert_text(
-      fitz.Point(n_xs[1] + 3, mid_top + nurs_h / 4.0 * 0.72),
-      "Piglets(+/-)",
-      fontsize=6.2,
-  )
-
-  fr_rect = fitz.Rect(
-      nurs_x0, nurs_rect.y1 + 5, nurs_x0 + nurs_w, fost_rect.y1
-  )
-  page.draw_rect(fr_rect, color=(0, 0, 0), width=1.1)
-  for i, line in enumerate(FOSTERING_REASONS):
-    page.insert_text(
-        fitz.Point(fr_rect.x0 + 5, fr_rect.y0 + 8 + i * 6.8),
-        line,
-        fontsize=5.8,
-        fontname="hebo" if i == 0 else "helv",
-    )
-
-  wean_x0 = nurs_rect.x1 + gap * 1.4
-  page.insert_text(
-      fitz.Point(wean_x0, mid_lbl_y),
-      "Weaning/Part Wean",
-      fontsize=7.6,
-      fontname="hebo",
-  )
-  wean_h = mid_h * 0.56
-  wean_rect = fitz.Rect(wean_x0, mid_top, card.x1, mid_top + wean_h)
-  w_xs = _grid_rows(
-      page,
-      wean_rect,
-      3,
-      [0.24, 0.24, 0.16, 0.36],
-      header_h=wean_h / 3.0,
-      outer_w=1.3,
-      inner_w=0.75,
-  )
-  for lbl, x0 in zip(["Date", "Piglets", "Wt", "Destination"], w_xs[:-1]):
-    page.insert_text(
-        fitz.Point(x0 + 3, mid_top + wean_h / 3.0 * 0.72), lbl, fontsize=6.2
-    )
-
-  # --- RIGHT SIDE: TREATMENTS & MATING ---
-  low_lbl_y = fost_rect.y1 + 10
-  low_top = low_lbl_y + 3
-  page.insert_text(
-      fitz.Point(right_x0, low_lbl_y),
-      "Treatments",
-      fontsize=7.6,
-      fontname="hebo",
-  )
-  treat_rect = fitz.Rect(right_x0, low_top, fost_rect.x1, card.y1)
-  t_xs = _grid_rows(
-      page,
-      treat_rect,
-      6,
-      [0.24, 0.22, 0.54],
-      header_h=treat_rect.height / 6.0,
-      outer_w=1.3,
-      inner_w=0.75,
-  )
-  for lbl, x0 in zip(["Date", "Dose", "Treatment"], t_xs[:-1]):
-    page.insert_text(
-        fitz.Point(x0 + 3, low_top + treat_rect.height / 6.0 * 0.72),
-        lbl,
-        fontsize=6.4,
-    )
-
-  mate_lbl_y = wean_rect.y1 + 9
-  mate_top = mate_lbl_y + 3
-  page.insert_text(
-      fitz.Point(wean_x0, mate_lbl_y),
-      "Mating",
-      fontsize=7.6,
-      fontname="hebo",
-  )
-  mate_rect = fitz.Rect(wean_x0, mate_top, card.x1, card.y1 - 11)
-  m_xs = _grid_rows(
-      page,
-      mate_rect,
-      4,
-      [0.22, 0.32, 0.30, 0.16],
-      header_h=mate_rect.height / 4.0,
-      outer_w=1.3,
-      inner_w=0.75,
-  )
-  m_hh = mate_rect.height / 4.0
-  page.insert_text(
-      fitz.Point(m_xs[0] + 3, mate_top + m_hh * 0.72), "Date", fontsize=6.2
-  )
-  page.insert_text(
-      fitz.Point(m_xs[1] + 3, mate_top + m_hh * 0.52),
-      "Boar / AI",
-      fontsize=5.6,
-  )
-  page.insert_text(
-      fitz.Point(m_xs[1] + 3, mate_top + m_hh * 0.90),
-      "ID   Boar",
-      fontsize=5.6,
-  )
-  page.insert_text(
-      fitz.Point(m_xs[2] + 3, mate_top + m_hh * 0.72),
-      "Technician",
-      fontsize=6.2,
-  )
-  page.insert_text(
-      fitz.Point(m_xs[3] + 3, mate_top + m_hh * 0.72), "Hour", fontsize=6.2
-  )
-  page.insert_text(
-      fitz.Point(wean_x0 + 1, card.y1 - 1), "SWOV-006", fontsize=6.2
-  )
-
-  # --- DYNAMIC DATA OVERLAY ---
+def _stamp_back_overlay(page, zone, info):
+  """Stamps ID and parity into the top boxes with fine-tuned positioning, color, and notes flag."""
   if not info:
     return
 
-  sow_id = info.get("sow_id", "")
-  parity = info.get("parity", "")
+  sow_id = info["sow_id"]
+  parity = info["parity"]
   breed_rects = info.get("breed_rects", [])
   service_flags = info.get("service_flags", [])
 
@@ -608,63 +193,99 @@ def _draw_single_card_back(page, zone, info):
 
   is_high_parity_6 = parity_num >= 6
   is_high_parity_8 = parity_num >= 8
+
   parity_color = (1, 0, 0) if is_high_parity_6 else (0, 0, 0)
 
+  # Determine ID color: Service flag color takes priority over red
   id_color = (0, 0, 0)
   highlight_color = None
   if breed_rects:
     _, b_type = breed_rects[0]
     if b_type == "kanto":
-      id_color = highlight_color = (0, 0, 1)
+      id_color = (0, 0, 1)  # Blue
+      highlight_color = (0, 0, 1)
     elif b_type == "landrace":
-      id_color = highlight_color = (0, 1, 0)
+      id_color = (0, 1, 0)  # Green
+      highlight_color = (0, 1, 0)
+
+  # If no service flag color, fallback to red if parity >= 6
   if not highlight_color and is_high_parity_6:
     id_color = (1, 0, 0)
 
+  id_point = fitz.Point(zone.x0 + 65, zone.y0 + 41)
+  parity_point = fitz.Point(zone.x0 + 185, zone.y0 + 41)
+
+  # Stamp Sow ID
   if sow_id:
     page.insert_text(
-        fitz.Point(card.x0 + 46, card.y0 + half_hdr - 4),
+        id_point,
         sow_id,
-        fontsize=12,
+        fontsize=22,
         color=id_color,
     )
+
+  # Stamp Parity number
   if parity:
     page.insert_text(
-        fitz.Point(parity_val_box.x0 + 10, card.y0 + half_hdr - 4),
+        parity_point,
         parity,
-        fontsize=12,
+        fontsize=22,
         color=parity_color,
     )
+
+  # Draw thick red box adjusted to x=49 on left and brought in on right for Parity 8+
   if is_high_parity_8:
-    page.draw_rect(
-        fitz.Rect(
-            parity_val_box.x0 - 1.5,
-            parity_val_box.y0 - 1.5,
-            parity_val_box.x1 + 1.5,
-            parity_val_box.y1 + 1.5,
-        ),
-        color=(1, 0, 0),
-        width=3.0,
+    box_rect = fitz.Rect(
+        zone.x0 + 56, zone.y0 + 17, zone.x0 + 212, zone.y0 + 47
     )
+    page.draw_rect(box_rect, color=(1, 0, 0), width=4.5)
+
+  # If flagged, add giant asterisk and flag text
   if highlight_color and service_flags:
     flag_text = service_flags[0].upper()
+    star_point = fitz.Point(zone.x0 + 265, zone.y0 + 92)
+    text_point = fitz.Point(zone.x0 + 275, zone.y0 + 75)
+
     page.insert_text(
-        fitz.Point(notes_rect.x1 - 48, notes_rect.y0 + 36),
+        star_point,
         "*",
-        fontsize=42,
+        fontsize=80,
         color=highlight_color,
     )
     page.insert_text(
-        fitz.Point(notes_rect.x1 - 38, notes_rect.y0 + 24),
+        text_point,
         flag_text,
-        fontsize=13,
+        fontsize=20,
         color=highlight_color,
     )
 
 
 def draw_back_page_template(page, top_zone, top_info, bottom_zone, bottom_info):
-  for zone, info in [(top_zone, top_info), (bottom_zone, bottom_info)]:
-    _draw_single_card_back(page, zone, info)
+  """Places Card Template.pdf as the back-page background, then stamps dynamic fields."""
+  if not os.path.exists(TEMPLATE_PDF_PATH):
+    raise FileNotFoundError(
+        f"Missing template PDF next to app.py: {TEMPLATE_PDF_PATH}"
+    )
+
+  tmpl_doc = fitz.open(TEMPLATE_PDF_PATH)
+  try:
+    src_rect = tmpl_doc[0].rect
+    src_mid_y = src_rect.height / 2.0
+
+    src_top = fitz.Rect(0, 0, src_rect.width, src_mid_y)
+    src_bottom = fitz.Rect(0, src_mid_y, src_rect.width, src_rect.height)
+
+    page.show_pdf_page(
+        top_zone, tmpl_doc, 0, clip=src_top, keep_proportion=False
+    )
+    page.show_pdf_page(
+        bottom_zone, tmpl_doc, 0, clip=src_bottom, keep_proportion=False
+    )
+  finally:
+    tmpl_doc.close()
+
+  _stamp_back_overlay(page, top_zone, top_info)
+  _stamp_back_overlay(page, bottom_zone, bottom_info)
 
 
 def evaluate_sow_card(page, zone, full_text):
@@ -850,7 +471,7 @@ def evaluate_sow_card(page, zone, full_text):
             r = fitz.Rect(ow[0] - 2, ow[1] - 2, ow[2] + 2, ow[3] + 2)
             breed_rects.append((r, "landrace"))
 
-    # Scan past parities specifically for 2+ consecutive 'i' (induce) flags
+    # Scan past parities specifically for 2+ consecutive 'i' (induce) flags in stable 114-116 window
     consecutive_i_count = 0
     for h_idx in range(len(parity_headers) - 1, -1, -1):
       h_x = parity_headers[h_idx][1]
@@ -865,6 +486,7 @@ def evaluate_sow_card(page, zone, full_text):
           else h_x + 80
       )
 
+      # Check if this specific parity column has an 'i' (induce) flag
       has_i_flag = False
       for fx, ftext in flag_tokens:
         if p_lbound <= fx < p_rbound and "i" in ftext.split():
@@ -883,6 +505,7 @@ def evaluate_sow_card(page, zone, full_text):
   )
   has_early_service_flag = "early" in latest_service_flags
 
+  # Parity 5+ with most recent stillborn 2+ condition (triggers Induce & DX without highlight)
   latest_stillborn_val = valid_stillborns[-1][1] if valid_stillborns else 0.0
   parity_5_stillborn_trigger = max_parity >= 5 and latest_stillborn_val >= 2.0
 
@@ -922,14 +545,17 @@ def evaluate_sow_card(page, zone, full_text):
     if due_date and day115:
       diff_days = (due_date - day115).days
 
+      # Check Inertia Lock: Requires 2+ consecutive induced parities ('i' flag) AND clean recent stillborns
       is_inertia_locked = (
           historical_induced_clean_count >= 2
           and not has_unresolved_high_stillborns
       )
 
       if is_inertia_locked:
+        # Hold steady on proven 24h pre-115 schedule (target Day 115 farrowing, stops compounding creep)
         target_date = day115 - timedelta(hours=24)
       else:
+        # Standard Lookup Table Logic
         if diff_days == -2:
           target_date = day115 - timedelta(hours=72)  # Target Day 113 farrow
         elif diff_days in [-1, 0, 1]:
@@ -942,6 +568,7 @@ def evaluate_sow_card(page, zone, full_text):
       if has_early_service_flag:
         target_date -= timedelta(days=1)
 
+      # ABSOLUTE HARD FLOOR: Earliest injection is 72 hours prior to 115day (Earliest Farrow = Day 113)
       absolute_floor = day115 - timedelta(hours=72)
       if target_date < absolute_floor:
         target_date = absolute_floor
