@@ -1,179 +1,218 @@
 from datetime import datetime, timedelta
+import gc
+import io
 import os
+import zipfile
 import fitz  # PyMuPDF
 import streamlit as st
 
 TEMPLATE_PDF_PATH = os.path.join(os.path.dirname(__file__), "Card Template.pdf")
+CHUNK_INPUT_PAGES = 20  # 20 duplex sheets = ~40 cards per PDF inside the ZIP
 
 
 # ==========================================
-# 1. YOUR PROCESSING LOGIC WITH DUPLEX GENERATION
+# 1. PROCESSING LOGIC WITH ZIP-CHUNKED DUPLEX
 # ==========================================
-def process_sow_cards_bytes(pdf_bytes):
+def process_sow_cards_zip_bytes(pdf_bytes, chunk_pages=CHUNK_INPUT_PAGES):
+  if not os.path.exists(TEMPLATE_PDF_PATH):
+    raise FileNotFoundError(
+        f"Missing template PDF next to app.py: {TEMPLATE_PDF_PATH}"
+    )
+
   input_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-  output_doc = fitz.open()  # New document for interleaved front/back pages
+  tmpl_doc = fitz.open(TEMPLATE_PDF_PATH)
+
+  total_pages = len(input_doc)
   updated_count = 0
+  chunk_summaries = []
 
-  for page_num in range(len(input_doc)):
-    page = input_doc[page_num]
-    page_rect = page.rect
-    mid_y = page_rect.height / 2
+  zip_buffer = io.BytesIO()
 
-    top_zone = fitz.Rect(0, 0, page_rect.width, mid_y)
-    bottom_zone = fitz.Rect(0, mid_y, page_rect.width, page_rect.height)
+  try:
+    with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_STORED) as zf:
+      part_num = 0
+      for start_page in range(0, total_pages, chunk_pages):
+        end_page = min(start_page + chunk_pages, total_pages)
+        part_num += 1
 
-    top_info = None
-    bottom_info = None
+        output_doc = fitz.open()
+        part_updated = 0
 
-    # --- PROCESS TOP CARD (FRONT) ---
-    top_text = page.get_text("text", clip=top_zone)
-    if (
-        "ROYAL CRESCENT" in top_text
-        or "TANDA FARMS" in top_text
-        or "STREICHER" in top_text
-        or "Parity" in top_text
-    ):
-      (
-          should_dx,
-          should_induce,
-          stillborn_rects,
-          breed_rects,
-          max_parity,
-          induce_date_str,
-          sow_id,
-          service_flags_list,
-      ) = evaluate_sow_card(page, top_zone, top_text)
+        try:
+          for page_num in range(start_page, end_page):
+            page = input_doc[page_num]
+            page_rect = page.rect
+            mid_y = page_rect.height / 2
 
-      card_updated = False
-      top_info = {
-          "sow_id": sow_id,
-          "parity": str(max_parity + 1),
-          "breed_rects": breed_rects,
-          "service_flags": service_flags_list,
-      }
+            top_zone = fitz.Rect(0, 0, page_rect.width, mid_y)
+            bottom_zone = fitz.Rect(0, mid_y, page_rect.width, page_rect.height)
 
-      # 1. High-parity check for DX and Stillborns (Parity >= 3)
-      if max_parity >= 3 and (should_dx or stillborn_rects):
-        if should_dx:
-          page.insert_text(
-              fitz.Point(top_zone.x0 + 16, top_zone.y1 - 85),
-              "DX",
-              fontsize=20,
-              color=(1, 0, 0),
-              rotate=270,
-          )
+            top_info = None
+            bottom_info = None
 
-        if should_induce and induce_date_str:
-          page.insert_text(
-              fitz.Point(top_zone.x1 - 110, top_zone.y0 + 90),
-              induce_date_str,
-              fontsize=20,
-              color=(1, 0, 0),
-          )
+            # --- PROCESS TOP CARD (FRONT) ---
+            top_text = page.get_text("text", clip=top_zone)
+            if (
+                "ROYAL CRESCENT" in top_text
+                or "TANDA FARMS" in top_text
+                or "STREICHER" in top_text
+                or "Parity" in top_text
+            ):
+              (
+                  should_dx,
+                  should_induce,
+                  stillborn_rects,
+                  breed_rects,
+                  max_parity,
+                  induce_date_str,
+                  sow_id,
+                  service_flags_list,
+              ) = evaluate_sow_card(page, top_zone, top_text)
 
-        for rect in stillborn_rects:
-          highlight = page.add_highlight_annot(rect)
-          highlight.set_colors(stroke=(1, 1, 0))  # Yellow
-          highlight.update()
+              card_updated = False
+              top_info = {
+                  "sow_id": sow_id,
+                  "parity": str(max_parity + 1),
+                  "breed_rects": breed_rects,
+                  "service_flags": service_flags_list,
+              }
 
-        card_updated = True
+              # 1. High-parity check for DX and Stillborns (Parity >= 3)
+              if max_parity >= 3 and (should_dx or stillborn_rects):
+                if should_dx:
+                  page.insert_text(
+                      fitz.Point(top_zone.x0 + 16, top_zone.y1 - 85),
+                      "DX",
+                      fontsize=20,
+                      color=(1, 0, 0),
+                      rotate=270,
+                  )
 
-      # 2. Breed/Service flag check runs for the LATEST parity regardless of max_parity
-      if breed_rects:
-        for rect, b_type in breed_rects:
-          highlight = page.add_highlight_annot(rect)
-          if b_type == "kanto":
-            highlight.set_colors(stroke=(0, 0, 1))  # Blue
-          elif b_type == "landrace":
-            highlight.set_colors(stroke=(0, 1, 0))  # Green
-          highlight.update()
-        card_updated = True
+                if should_induce and induce_date_str:
+                  page.insert_text(
+                      fitz.Point(top_zone.x1 - 110, top_zone.y0 + 90),
+                      induce_date_str,
+                      fontsize=20,
+                      color=(1, 0, 0),
+                  )
 
-      if card_updated:
-        updated_count += 1
+                for rect in stillborn_rects:
+                  highlight = page.add_highlight_annot(rect)
+                  highlight.set_colors(stroke=(1, 1, 0))  # Yellow
+                  highlight.update()
 
-    # --- PROCESS BOTTOM CARD (FRONT) ---
-    bottom_text = page.get_text("text", clip=bottom_zone)
-    if (
-        "ROYAL CRESCENT" in bottom_text
-        or "TANDA FARMS" in bottom_text
-        or "STREICHER" in bottom_text
-        or "Parity" in bottom_text
-    ):
-      (
-          should_dx,
-          should_induce,
-          stillborn_rects,
-          breed_rects,
-          max_parity,
-          induce_date_str,
-          sow_id,
-          service_flags_list,
-      ) = evaluate_sow_card(page, bottom_zone, bottom_text)
+                card_updated = True
 
-      card_updated = False
-      bottom_info = {
-          "sow_id": sow_id,
-          "parity": str(max_parity + 1),
-          "breed_rects": breed_rects,
-          "service_flags": service_flags_list,
-      }
+              # 2. Breed/Service flag check runs for the LATEST parity regardless of max_parity
+              if breed_rects:
+                for rect, b_type in breed_rects:
+                  highlight = page.add_highlight_annot(rect)
+                  if b_type == "kanto":
+                    highlight.set_colors(stroke=(0, 0, 1))  # Blue
+                  elif b_type == "landrace":
+                    highlight.set_colors(stroke=(0, 1, 0))  # Green
+                  highlight.update()
+                card_updated = True
 
-      # 1. High-parity check for DX and Stillborns (Parity >= 3)
-      if max_parity >= 3 and (should_dx or stillborn_rects):
-        if should_dx:
-          page.insert_text(
-              fitz.Point(bottom_zone.x0 + 16, bottom_zone.y1 - 115),
-              "DX",
-              fontsize=20,
-              color=(1, 0, 0),
-              rotate=270,
-          )
+              if card_updated:
+                updated_count += 1
+                part_updated += 1
 
-        if should_induce and induce_date_str:
-          page.insert_text(
-              fitz.Point(bottom_zone.x1 - 110, bottom_zone.y0 + 45),
-              induce_date_str,
-              fontsize=20,
-              color=(1, 0, 0),
-          )
+            # --- PROCESS BOTTOM CARD (FRONT) ---
+            bottom_text = page.get_text("text", clip=bottom_zone)
+            if (
+                "ROYAL CRESCENT" in bottom_text
+                or "TANDA FARMS" in bottom_text
+                or "STREICHER" in bottom_text
+                or "Parity" in bottom_text
+            ):
+              (
+                  should_dx,
+                  should_induce,
+                  stillborn_rects,
+                  breed_rects,
+                  max_parity,
+                  induce_date_str,
+                  sow_id,
+                  service_flags_list,
+              ) = evaluate_sow_card(page, bottom_zone, bottom_text)
 
-        for rect in stillborn_rects:
-          highlight = page.add_highlight_annot(rect)
-          highlight.set_colors(stroke=(1, 1, 0))  # Yellow
-          highlight.update()
+              card_updated = False
+              bottom_info = {
+                  "sow_id": sow_id,
+                  "parity": str(max_parity + 1),
+                  "breed_rects": breed_rects,
+                  "service_flags": service_flags_list,
+              }
 
-        card_updated = True
+              # 1. High-parity check for DX and Stillborns (Parity >= 3)
+              if max_parity >= 3 and (should_dx or stillborn_rects):
+                if should_dx:
+                  page.insert_text(
+                      fitz.Point(bottom_zone.x0 + 16, bottom_zone.y1 - 115),
+                      "DX",
+                      fontsize=20,
+                      color=(1, 0, 0),
+                      rotate=270,
+                  )
 
-      # 2. Breed/Service flag check runs for the LATEST parity regardless of max_parity
-      if breed_rects:
-        for rect, b_type in breed_rects:
-          highlight = page.add_highlight_annot(rect)
-          if b_type == "kanto":
-            highlight.set_colors(stroke=(0, 0, 1))  # Blue
-          elif b_type == "landrace":
-            highlight.set_colors(stroke=(0, 1, 0))  # Green
-          highlight.update()
-        card_updated = True
+                if should_induce and induce_date_str:
+                  page.insert_text(
+                      fitz.Point(bottom_zone.x1 - 110, bottom_zone.y0 + 45),
+                      induce_date_str,
+                      fontsize=20,
+                      color=(1, 0, 0),
+                  )
 
-      if card_updated:
-        updated_count += 1
+                for rect in stillborn_rects:
+                  highlight = page.add_highlight_annot(rect)
+                  highlight.set_colors(stroke=(1, 1, 0))  # Yellow
+                  highlight.update()
 
-    # Append the modified front page to output doc
-    output_doc.insert_pdf(input_doc, from_page=page_num, to_page=page_num)
+                card_updated = True
 
-    # --- GENERATE MATCHING BACK PAGE ---
-    back_page = output_doc.new_page(
-        width=page_rect.width, height=page_rect.height
-    )
-    draw_back_page_template(
-        back_page, top_zone, top_info, bottom_zone, bottom_info
-    )
+              # 2. Breed/Service flag check runs for the LATEST parity regardless of max_parity
+              if breed_rects:
+                for rect, b_type in breed_rects:
+                  highlight = page.add_highlight_annot(rect)
+                  if b_type == "kanto":
+                    highlight.set_colors(stroke=(0, 0, 1))  # Blue
+                  elif b_type == "landrace":
+                    highlight.set_colors(stroke=(0, 1, 0))  # Green
+                  highlight.update()
+                card_updated = True
 
-  output_pdf_bytes = output_doc.tobytes()
-  output_doc.close()
-  input_doc.close()
-  return output_pdf_bytes, updated_count
+              if card_updated:
+                updated_count += 1
+                part_updated += 1
+
+            # Append the modified front page to this chunk
+            output_doc.insert_pdf(
+                input_doc, from_page=page_num, to_page=page_num
+            )
+
+            # --- GENERATE MATCHING BACK PAGE ---
+            back_page = output_doc.new_page(
+                width=page_rect.width, height=page_rect.height
+            )
+            draw_back_page_template(
+                back_page, top_zone, top_info, bottom_zone, bottom_info, tmpl_doc
+            )
+
+          chunk_bytes = output_doc.tobytes(garbage=3, deflate=True)
+          part_name = f"part_{part_num:02d}_pages_{start_page + 1}-{end_page}.pdf"
+          zf.writestr(part_name, chunk_bytes)
+          chunk_summaries.append((part_name, end_page - start_page, part_updated))
+          del chunk_bytes
+        finally:
+          output_doc.close()
+          gc.collect()
+  finally:
+    tmpl_doc.close()
+    input_doc.close()
+    gc.collect()
+
+  return zip_buffer.getvalue(), updated_count, chunk_summaries
 
 
 def _stamp_back_overlay(page, zone, info):
@@ -215,74 +254,41 @@ def _stamp_back_overlay(page, zone, info):
   id_point = fitz.Point(zone.x0 + 65, zone.y0 + 41)
   parity_point = fitz.Point(zone.x0 + 185, zone.y0 + 41)
 
-  # Stamp Sow ID
   if sow_id:
-    page.insert_text(
-        id_point,
-        sow_id,
-        fontsize=22,
-        color=id_color,
-    )
+    page.insert_text(id_point, sow_id, fontsize=22, color=id_color)
 
-  # Stamp Parity number
   if parity:
-    page.insert_text(
-        parity_point,
-        parity,
-        fontsize=22,
-        color=parity_color,
-    )
+    page.insert_text(parity_point, parity, fontsize=22, color=parity_color)
 
-  # Draw thick red box adjusted to x=49 on left and brought in on right for Parity 8+
   if is_high_parity_8:
     box_rect = fitz.Rect(
         zone.x0 + 56, zone.y0 + 17, zone.x0 + 212, zone.y0 + 47
     )
     page.draw_rect(box_rect, color=(1, 0, 0), width=4.5)
 
-  # If flagged, add giant asterisk and flag text
   if highlight_color and service_flags:
     flag_text = service_flags[0].upper()
     star_point = fitz.Point(zone.x0 + 265, zone.y0 + 92)
     text_point = fitz.Point(zone.x0 + 275, zone.y0 + 75)
 
-    page.insert_text(
-        star_point,
-        "*",
-        fontsize=80,
-        color=highlight_color,
-    )
-    page.insert_text(
-        text_point,
-        flag_text,
-        fontsize=20,
-        color=highlight_color,
-    )
+    page.insert_text(star_point, "*", fontsize=80, color=highlight_color)
+    page.insert_text(text_point, flag_text, fontsize=20, color=highlight_color)
 
 
-def draw_back_page_template(page, top_zone, top_info, bottom_zone, bottom_info):
+def draw_back_page_template(
+    page, top_zone, top_info, bottom_zone, bottom_info, tmpl_doc
+):
   """Places Card Template.pdf as the back-page background, then stamps dynamic fields."""
-  if not os.path.exists(TEMPLATE_PDF_PATH):
-    raise FileNotFoundError(
-        f"Missing template PDF next to app.py: {TEMPLATE_PDF_PATH}"
-    )
+  src_rect = tmpl_doc[0].rect
+  src_mid_y = src_rect.height / 2.0
 
-  tmpl_doc = fitz.open(TEMPLATE_PDF_PATH)
-  try:
-    src_rect = tmpl_doc[0].rect
-    src_mid_y = src_rect.height / 2.0
+  src_top = fitz.Rect(0, 0, src_rect.width, src_mid_y)
+  src_bottom = fitz.Rect(0, src_mid_y, src_rect.width, src_rect.height)
 
-    src_top = fitz.Rect(0, 0, src_rect.width, src_mid_y)
-    src_bottom = fitz.Rect(0, src_mid_y, src_rect.width, src_rect.height)
-
-    page.show_pdf_page(
-        top_zone, tmpl_doc, 0, clip=src_top, keep_proportion=False
-    )
-    page.show_pdf_page(
-        bottom_zone, tmpl_doc, 0, clip=src_bottom, keep_proportion=False
-    )
-  finally:
-    tmpl_doc.close()
+  page.show_pdf_page(top_zone, tmpl_doc, 0, clip=src_top, keep_proportion=False)
+  page.show_pdf_page(
+      bottom_zone, tmpl_doc, 0, clip=src_bottom, keep_proportion=False
+  )
 
   _stamp_back_overlay(page, top_zone, top_info)
   _stamp_back_overlay(page, bottom_zone, bottom_info)
@@ -486,7 +492,6 @@ def evaluate_sow_card(page, zone, full_text):
           else h_x + 80
       )
 
-      # Check if this specific parity column has an 'i' (induce) flag
       has_i_flag = False
       for fx, ftext in flag_tokens:
         if p_lbound <= fx < p_rbound and "i" in ftext.split():
@@ -505,7 +510,6 @@ def evaluate_sow_card(page, zone, full_text):
   )
   has_early_service_flag = "early" in latest_service_flags
 
-  # Parity 5+ with most recent stillborn 2+ condition (triggers Induce & DX without highlight)
   latest_stillborn_val = valid_stillborns[-1][1] if valid_stillborns else 0.0
   parity_5_stillborn_trigger = max_parity >= 5 and latest_stillborn_val >= 2.0
 
@@ -545,30 +549,26 @@ def evaluate_sow_card(page, zone, full_text):
     if due_date and day115:
       diff_days = (due_date - day115).days
 
-      # Check Inertia Lock: Requires 2+ consecutive induced parities ('i' flag) AND clean recent stillborns
       is_inertia_locked = (
           historical_induced_clean_count >= 2
           and not has_unresolved_high_stillborns
       )
 
       if is_inertia_locked:
-        # Hold steady on proven 24h pre-115 schedule (target Day 115 farrowing, stops compounding creep)
         target_date = day115 - timedelta(hours=24)
       else:
-        # Standard Lookup Table Logic
         if diff_days == -2:
-          target_date = day115 - timedelta(hours=72)  # Target Day 113 farrow
+          target_date = day115 - timedelta(hours=72)
         elif diff_days in [-1, 0, 1]:
-          target_date = day115 - timedelta(hours=48)  # Target Day 114 farrow
+          target_date = day115 - timedelta(hours=48)
         elif diff_days in [2, 3]:
-          target_date = day115 - timedelta(hours=24)  # Target Day 115 farrow
-        else:  # 4, 5, 6
+          target_date = day115 - timedelta(hours=24)
+        else:
           target_date = day115
 
       if has_early_service_flag:
         target_date -= timedelta(days=1)
 
-      # ABSOLUTE HARD FLOOR: Earliest injection is 72 hours prior to 115day (Earliest Farrow = Day 113)
       absolute_floor = day115 - timedelta(hours=72)
       if target_date < absolute_floor:
         target_date = absolute_floor
@@ -600,8 +600,17 @@ st.set_page_config(
 
 st.title("📋 Sow Card Batch Processor")
 st.markdown(
-    "Upload your raw sow history record PDF. The app will evaluate parities,"
-    " flag health metrics, and output a ready-to-print file."
+    "Upload your raw sow history record PDF. The app evaluates parities,"
+    " flags health metrics, and exports duplex PDFs inside one ZIP."
+)
+
+chunk_pages = st.number_input(
+    "Duplex sheets per PDF chunk",
+    min_value=5,
+    max_value=50,
+    value=CHUNK_INPUT_PAGES,
+    step=5,
+    help="Lower values use less RAM on 1200 DPI batches.",
 )
 
 uploaded_file = st.file_uploader(
@@ -610,25 +619,41 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
   st.success("File uploaded successfully!")
-
-  file_details = {
+  st.json({
       "FileName": uploaded_file.name,
       "FileSize": f"{uploaded_file.size / 1024:.2f} KB",
-  }
-  st.json(file_details)
+  })
 
   if st.button("Process Cards"):
-    with st.spinner("Processing sow cards and interleaving back pages..."):
-      pdf_bytes = uploaded_file.read()
-      processed_bytes, count = process_sow_cards_bytes(pdf_bytes)
-
-      st.success(
-          f"Processing complete! Flagged {count} qualifying card sections."
+    with st.spinner("Processing sow cards into chunked duplex PDFs..."):
+      pdf_bytes = uploaded_file.getvalue()
+      zip_bytes, count, summaries = process_sow_cards_zip_bytes(
+          pdf_bytes, chunk_pages=int(chunk_pages)
       )
-
-      st.download_button(
-          label="📥 Download Processed PDF",
-          data=processed_bytes,
-          file_name=f"duplex_{uploaded_file.name}",
-          mime="application/pdf",
+      st.session_state["processed_zip"] = zip_bytes
+      st.session_state["processed_count"] = count
+      st.session_state["processed_summaries"] = summaries
+      st.session_state["processed_name"] = (
+          f"duplex_{os.path.splitext(uploaded_file.name)[0]}.zip"
       )
+      del pdf_bytes
+      gc.collect()
+
+if "processed_zip" in st.session_state:
+  st.success(
+      f"Processing complete! Flagged {st.session_state['processed_count']}"
+      " qualifying card sections."
+  )
+  summaries = st.session_state.get("processed_summaries", [])
+  if summaries:
+    st.caption(
+        "ZIP contents: "
+        + ", ".join(f"{name} ({pages} sheets)" for name, pages, _ in summaries)
+    )
+  st.download_button(
+      label="📥 Download Duplex ZIP",
+      data=st.session_state["processed_zip"],
+      file_name=st.session_state["processed_name"],
+      mime="application/zip",
+      key="download_processed_zip",
+  )
